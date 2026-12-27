@@ -41,10 +41,11 @@ import org.json.JSONObject;
 /** Ovoj za spletno aplikacijo: Google prijava, opomniki, datoteke, narekovanje in deljenje. */
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net", HOME = "https://" + HOST + "/index.html";
-    private static final int AUTH = 1, SAVE = 2, PICK = 3, SPEECH = 4, NOTIF = 5;
+    private static final int AUTH = 1, SAVE = 2, PICK = 3, SPEECH = 4, NOTIF = 5, PERM = 6;
+    private final java.util.concurrent.ExecutorService io = java.util.concurrent.Executors.newSingleThreadExecutor();
     private WebView web;
     private ValueCallback<Uri[]> picker;
-    private String authId, saveId, saveText, speechId, notifId;
+    private String authId, saveId, saveText, speechId, notifId, permId;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -60,6 +61,11 @@ public class MainActivity extends Activity {
         WebViewAssetLoader loader = new WebViewAssetLoader.Builder().setDomain(HOST).addPathHandler("/", p -> assets.handle("www/" + (p.isEmpty() ? "index.html" : p))).build();
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return loader.shouldInterceptRequest(r.getUrl()); }
+            /** Sistem je ustavil prikaz strani (npr. malo pomnilnika): znova ga ustvari, namesto da se aplikacija zapre. Podatki so že shranjeni. */
+            @Override public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail d) {
+                if (v == web && !isFinishing()) { ((android.view.ViewGroup) v.getParent()).removeView(v); v.destroy(); web = null; setIntent(new Intent(Intent.ACTION_MAIN)); recreate(); }
+                return true;
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 if (HOST.equals(r.getUrl().getHost()) && "https".equals(r.getUrl().getScheme())) return false;
                 external(r.getUrl());
@@ -79,11 +85,12 @@ public class MainActivity extends Activity {
         web.loadUrl(HOME + q);
     }
 
-    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); String q = query(i); if (!q.isEmpty()) web.loadUrl(HOME + q); }
-    @Override protected void onResume() { super.onResume(); web.onResume(); }
-    @Override protected void onPause() { web.onPause(); super.onPause(); }
-    @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); String q = query(i); if (!q.isEmpty() && web != null) web.loadUrl(HOME + q); }
+    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
+    @Override protected void onPause() { if (web != null) web.onPause(); super.onPause(); }
+    @Override protected void onDestroy() { io.shutdown(); if (web != null) web.destroy(); super.onDestroy(); }
     @Override public void onBackPressed() {
+        if (web == null) return;
         web.evaluateJavascript("window.orgBack&&orgBack()", r -> { if (!"true".equals(r)) moveTaskToBack(true); });
     }
 
@@ -111,7 +118,7 @@ public class MainActivity extends Activity {
     private void reply(String id, String error, Object value) {
         if (id == null) return;
         String v = value == null ? "null" : value instanceof String ? JSONObject.quote((String) value) : value.toString();
-        runOnUiThread(() -> web.evaluateJavascript("orgReply(" + JSONObject.quote(id) + "," + (error == null ? "null" : JSONObject.quote(error)) + "," + v + ")", null));
+        runOnUiThread(() -> { if (web != null) web.evaluateJavascript("orgReply(" + JSONObject.quote(id) + "," + (error == null ? "null" : JSONObject.quote(error)) + "," + v + ")", null); });
     }
 
     /* ---------- Google ---------- */
@@ -154,7 +161,7 @@ public class MainActivity extends Activity {
             reply(speechId, null, t == null || t.isEmpty() ? "" : t.get(0)); speechId = null;
         }
     }
-    @Override public void onRequestPermissionsResult(int req, String[] p, int[] r) { if (req == NOTIF) { reply(notifId, null, true); notifId = null; } }
+    @Override public void onRequestPermissionsResult(int req, String[] p, int[] r) { if (req == NOTIF) { reply(notifId, null, true); notifId = null; } if (req == PERM) { boolean ok = r.length > 0; for (int x : r) ok &= x == PackageManager.PERMISSION_GRANTED; reply(permId, null, ok); permId = null; } }
 
     private String sha1() {
         try {
@@ -194,6 +201,19 @@ public class MainActivity extends Activity {
                 getSharedPreferences("app", 0).edit().putBoolean("asked", true).apply();
                 if (Build.VERSION.SDK_INT < 33) { reply(id, null, true); break; }
                 notifId = id; requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, NOTIF); break;
+            case "perm": {
+                JSONArray l = a.getJSONArray("perms");
+                String[] p = new String[l.length()];
+                boolean all = true;
+                for (int k = 0; k < p.length; k++) { p[k] = "android.permission." + l.getString(k); all &= checkSelfPermission(p[k]) == PackageManager.PERMISSION_GRANTED; }
+                if (all || !a.optBoolean("ask")) { reply(id, null, all); break; }
+                if (permId != null) reply(permId, null, false);
+                permId = id; requestPermissions(p, PERM); break;
+            }
+            case "place": Device.place(this, io, (e, v) -> reply(id, e, v)); break;
+            case "calendar": case "eventSave": case "eventDelete": case "contacts":
+                io.execute(() -> { try { reply(id, null, Device.run(getApplicationContext(), type, a)); } catch (SecurityException e) { reply(id, "denied", null); } catch (UnsupportedOperationException e) { reply(id, "unsynced", null); } catch (Exception e) { reply(id, "failed", null); } });
+                break;
             default: reply(id, "failed", null);
         }
     }

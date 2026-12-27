@@ -15,7 +15,7 @@ const SEED = {
     ['Uporabno', 'ARSO vreme', 'https://meteo.arso.gov.si/'], ['Uporabno', 'eUprava', 'https://e-uprava.gov.si/'], ['Uporabno', 'eDavki', 'https://edavki.durs.si/'], ['Uporabno', 'YouTube', 'https://www.youtube.com/'],
   ].map(([group, title, url], i) => ({ id: 'seed-' + i, group, title, url, fav: i < 3 || i === 6 || i === 9, updated: 1 })),
 };
-export const DEFAULTS = { name: '', theme: 'auto', city: { name: 'Ljubljana', lat: 46.05, lon: 14.51 }, budget: 0, work: 25, rest: 5, favicons: true };
+export const DEFAULTS = { name: '', theme: 'auto', city: { name: 'Ljubljana', lat: 46.05, lon: 14.51 }, budget: 0, work: 25, rest: 5, favicons: true, autoCity: true, hide: [] };
 
 /** Sinhronizirani podatki. `local` ostane samo na tej napravi. */
 export let data = clean(read(KEY) || { ...SEED, settings: { updated: 0 } });

@@ -6,7 +6,7 @@ Sodoben osebni organizator v slovenščini. Deluje na telefonu, tablici in raču
 
 | Razdelek | Funkcije |
 | --- | --- |
-| **Danes** | časovnica dneva, vreme, opravila, hitri zapisek, navade, povezave, neprebrana pošta |
+| **Danes** | vnos opravila, zapiska ali dogodka z enim poljem; dogodki in opravila v enem seznamu po uri; vreme za samodejno zaznan kraj |
 | **Opravila** | projekti, prioritete, oznake, koraki, ponavljanje, opomniki, seznam in tabla z vlečenjem |
 | **Koledar** | mesec, teden, seznam, ponavljajoči dogodki, slovenski prazniki, izvoz .ics |
 | **Zapiski** | hitri zapiski, kljukice, barve, oznake, pripenjanje, arhiv, narekovanje, pretvorba v opravilo |
@@ -42,7 +42,9 @@ Google bo ob prvi prijavi opozoril, da aplikacija ni preverjena. To je pri lastn
 
 Mapa `android/` je ovoj, ki aplikacijo zapakira v samostojen APK. Objavljene spletne strani ne potrebuje. Doda opomnike ob zaprti aplikaciji, Google prijavo prek telefona, narekovanje, bližnjice na ikoni in »Deli → Organizator«.
 
-Za Google v istem projektu Google Cloud ustvari še odjemalca vrste *Android*. Ime paketa in SHA-1 prikaže aplikacija v razdelku **Google**.
+**Koledar in stiki delujejo brez nastavljanja:** v razdelku **Google** pritisni »Poveži koledar« in »Poveži stike«. Aplikacija uporabi Google Koledar in stike, ki so že na telefonu.
+
+Za Gmail, Drive, Google Tasks in sinhronizacijo med napravami v istem projektu Google Cloud ustvari še odjemalca vrste *Android*. Ime paketa in SHA-1 prikaže aplikacija v razdelku **Google**.
 
 Gradnja (JDK 17 ali novejši, Android SDK 35, Gradle 8.14):
 
@@ -60,7 +62,7 @@ Ob vsaki novi različici povečaj `versionCode`. Podpisni ključ shrani na varno
 - Google Tasks pozna samo datum, zato ura, projekt, prioriteta in koraki ostanejo v organizatorju.
 - Če isti zapis spremeniš na dveh napravah, obvelja zadnja sprememba.
 - Brez Google povezave občasno prenesi varnostno kopijo (Nastavitve → Podatki).
-- Zunanje storitve: Open-Meteo (vreme za izbrani kraj) in Google (ikone povezav, možno izklopiti).
+- Zunanje storitve: Open-Meteo (vreme; lokacija zaokrožena na približno 1 km), v brskalniku BigDataCloud (ime kraja) in Google (ikone povezav, možno izklopiti).
 
 ## Razvoj
 

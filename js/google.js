@@ -2,7 +2,7 @@
 import * as S from './store.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
 import { native, call } from './native.js';
-import { iso, today, addDays, p2, uid, merge } from './util.js';
+import { iso, today, addDays, p2, uid, merge, toDate } from './util.js';
 
 const A = 'https://www.googleapis.com/', AU = A + 'auth/';
 const CAL = A + 'calendar/v3/', TASKS = 'https://tasks.googleapis.com/tasks/v1/', MAIL = 'https://gmail.googleapis.com/gmail/v1/users/me/', DRIVE = A + 'drive/v3/', PEOPLE = 'https://people.googleapis.com/v1/';
@@ -23,7 +23,11 @@ export const onUpdate = f => { emit = f; };
 export const connected = () => !!tok && tok.exp > Date.now() + 30e3;
 export const account = () => S.local.account || '';
 const has = s => connected() && tok.scope.split(' ').includes(AU + s);
-export const can = k => S.local.services[k] && SERVICES[k].scopes.every(has);
+export const device = () => native && !!S.local.device;
+export const deviceContacts = () => native && !!S.local.deviceContacts;
+export { native };
+export const hasCal = () => device() || !!account();
+export const can = k => (k === 'calendar' && device()) || (k === 'contacts' && deviceContacts()) || S.local.services[k] && SERVICES[k].scopes.every(has);
 
 /* ---------- Prijava ---------- */
 let gsi;
@@ -39,7 +43,7 @@ export function preload() {
 const NERR = { cancelled: 'Prijava je bila prekinjena.', 'code:16': 'Prijava je bila prekinjena.', 'code:7': 'Ni povezave z Googlom.', 'code:10': 'Google te aplikacije še ne pozna. Opravi enkratno nastavitev v razdelku Google.' };
 /** Android: žeton izda telefon. ask=false ga tiho obnovi, brez okna. */
 async function nativeToken(ask) {
-  const scopes = [AU + 'userinfo.email', AU + SYNC, ...Object.entries(SERVICES).filter(([k]) => S.local.services[k]).flatMap(([, v]) => v.scopes.map(s => AU + s))];
+  const scopes = [AU + 'userinfo.email', AU + SYNC, ...Object.entries(SERVICES).filter(([k]) => S.local.services[k] && !(k === 'calendar' && device()) && !(k === 'contacts' && deviceContacts())).flatMap(([, v]) => v.scopes.map(s => AU + s))];
   const r = await call('authorize', { scopes, ask });
   tok = { t: r.token, exp: Date.now() + 50 * 6e4, scope: r.scope };
 }
@@ -58,7 +62,7 @@ export async function connect() {
     await whoami(); await sync(true); return;
   }
   await preload();
-  const scope = ['email', AU + SYNC, ...Object.entries(SERVICES).filter(([k]) => S.local.services[k]).flatMap(([, v]) => v.scopes.map(s => AU + s))].join(' ');
+  const scope = ['email', AU + SYNC, ...Object.entries(SERVICES).filter(([k]) => S.local.services[k] && !(k === 'calendar' && device()) && !(k === 'contacts' && deviceContacts())).flatMap(([, v]) => v.scopes.map(s => AU + s))].join(' ');
   await new Promise((ok, no) => {
     const key = clientId() + scope;
     if (clientFor !== key) { client = google.accounts.oauth2.initTokenClient({ client_id: clientId(), scope, callback: () => {} }); clientFor = key; }
@@ -73,7 +77,7 @@ export async function connect() {
   await whoami();
   await sync(true);
 }
-function clearCache() { S.local.gcal = { from: '', to: '', cals: [], events: [] }; Object.assign(cache, { mail: null, unread: 0, files: null, contacts: null }); }
+function clearCache() { if (!device()) S.local.gcal = { from: '', to: '', cals: [], events: [] }; Object.assign(cache, { mail: null, unread: 0, files: null, ...(!deviceContacts() && { contacts: null }) }); if (!deviceContacts()) S.local.bdays = []; }
 export function disconnect() {
   if (tok && native) { const t = tok.t; fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: t }) }).catch(() => {}).then(() => call('clearToken', { token: t })).catch(() => {}); }
   if (tok && window.google) google.accounts.oauth2.revoke(tok.t, () => {});
@@ -121,9 +125,35 @@ const toG = e => {
     end: e.time ? { dateTime: `${e.endDate || e.date}T${e.end}:00`, timeZone: z, date: null } : { date: addDays(e.endDate || e.date, 1), dateTime: null, timeZone: null },
   };
 };
+/* ---------- Koledar in stiki iz telefona (Android), brez registracije pri Googlu ---------- */
+const DERR = { denied: 'Telefon ni dovolil dostopa.', unsynced: 'Ta ponavljajoči dogodek se še ni sinhroniziral z Googlom. Poskusi čez minuto.', failed: 'Koledarja na telefonu ni bilo mogoče spremeniti.' };
+const dcall = (t, a) => call(t, a).catch(e => { throw new Error(DERR[e.message] || e.message); });
+const utc = ms => new Date(ms).toISOString().slice(0, 10), hm = ms => { const d = new Date(ms); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+async function loadDevice(from, to) {
+  const hidden = S.local.hiddenCals || [], r = await dcall('calendar', { from: toDate(from).getTime(), to: toDate(addDays(to, 1)).getTime() }), by = new Map(r.cals.map(c => [c.id, c]));
+  S.local.gcal = { from, to, cals: r.cals, events: r.events.filter(e => by.has(e.cal) && !hidden.includes(e.cal)).map(e => {
+    const c = by.get(e.cal), date = e.allDay ? utc(e.begin) : iso(new Date(e.begin)), endDate = e.allDay ? utc(Math.max(e.begin, e.end - 864e5)) : iso(new Date(e.end));
+    return { id: `g:${e.cal}:${e.eid}:${e.begin}`, gid: e.eid, begin: e.begin, cal: e.cal, title: e.title || '(brez naslova)', note: e.note || '', loc: e.loc || '', url: '', meet: '', color: e.color, calName: c.name, recurring: e.recurring, ro: !c.write || e.ro, date, endDate, time: e.allDay ? '' : hm(e.begin), end: e.allDay ? '' : hm(e.end) };
+  }) };
+  S.saveLocal(); emit();
+}
+export async function connectDevice() {
+  if (!await call('perm', { perms: ['READ_CALENDAR', 'WRITE_CALENDAR'], ask: true })) throw new Error('Dovoli dostop do koledarja v nastavitvah telefona (Aplikacije → Organizator → Dovoljenja).');
+  S.local.device = true; await loadCalendar();
+}
+export async function connectContacts() {
+  if (!await call('perm', { perms: ['READ_CONTACTS'], ask: true })) throw new Error('Dovoli dostop do stikov v nastavitvah telefona (Aplikacije → Organizator → Dovoljenja).');
+  S.local.deviceContacts = true; await loadContacts(); emit();
+}
+export function disconnectDevice() { S.local.device = S.local.deviceContacts = false; S.local.gcal = { from: '', to: '', cals: [], events: [] }; S.local.bdays = []; cache.contacts = null; S.saveLocal(); emit(); }
+export async function refreshDevice() {
+  if (device()) await loadCalendar(S.local.gcal.from || undefined, S.local.gcal.to || undefined).catch(e => { status.errors.calendar = e.message; emit(); });
+  if (deviceContacts() && !cache.contacts) await loadContacts().then(emit, () => {});
+}
 const RR = { day: 'FREQ=DAILY', work: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', week: 'FREQ=WEEKLY', week2: 'FREQ=WEEKLY;INTERVAL=2', month: 'FREQ=MONTHLY', year: 'FREQ=YEARLY' };
 let calRun = 0;
 export async function loadCalendar(from = addDays(today(), -45), to = addDays(today(), 100)) {
+  if (device()) return loadDevice(from, to);
   const run = ++calRun, g = S.local.gcal, hidden = S.local.hiddenCals || [];
   const cals = (await pages(CAL + 'users/me/calendarList', { maxResults: 250 })).map(c => ({ id: c.id, name: c.summaryOverride || c.summary, color: c.backgroundColor, write: /owner|writer/.test(c.accessRole), primary: !!c.primary, shown: !!c.selected || !!c.primary }));
   const use = cals.filter(c => c.shown && !hidden.includes(c.id));
@@ -139,13 +169,20 @@ export function ensureRange(from, to) {
   const g = S.local.gcal; if (!can('calendar') || !g.from || (from >= g.from && to <= g.to)) return;
   loadCalendar(from < g.from ? addDays(from, -31) : g.from, to > g.to ? addDays(to, 31) : g.to).catch(e => { status.errors.calendar = e.message; emit(); });
 }
+const rule = e => (e.rep ? `${RR[e.rep]}${e.until ? `;UNTIL=${e.until.replace(/-/g, '')}${e.time ? 'T235959Z' : ''}` : ''}` : '');
 export async function saveEvent(e) {
+  if (device()) {
+    const day = !e.time, ms = (d, t) => (day ? Date.parse(d + 'T00:00:00Z') : toDate(d, t).getTime());
+    await dcall('eventSave', { eid: e.gid || null, begin: e.begin || 0, recurring: !!e.recurring, cal: e.cal, title: e.title, loc: e.loc || '', note: e.note || '', allDay: day, start: ms(e.date, e.time), end: day ? ms(addDays(e.endDate || e.date, 1)) : ms(e.endDate || e.date, e.end), rrule: rule(e), remind: e.remind === '' || e.remind == null ? null : +e.remind });
+    return loadCalendar(S.local.gcal.from || undefined, S.local.gcal.to || undefined);
+  }
   const base = `${CAL}calendars/${encodeURIComponent(e.cal)}/events`;
   if (e.gid) await api(`${base}/${encodeURIComponent(e.gid)}`, { method: 'PATCH', body: toG(e) });
-  else await api(base, { method: 'POST', body: { ...toG(e), ...(e.rep && { recurrence: [`RRULE:${RR[e.rep]}${e.until ? `;UNTIL=${e.until.replace(/-/g, '')}${e.time ? 'T235959Z' : ''}` : ''}`] }), ...(e.remind !== '' && e.remind != null && { reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: +e.remind }] } }) } });
+  else await api(base, { method: 'POST', body: { ...toG(e), ...(e.rep && { recurrence: ['RRULE:' + rule(e)] }), ...(e.remind !== '' && e.remind != null && { reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: +e.remind }] } }) } });
   await loadCalendar(S.local.gcal.from || undefined, S.local.gcal.to || undefined);
 }
 export async function deleteEvent(e) {
+  if (device()) { await dcall('eventDelete', { eid: e.gid, begin: e.begin, recurring: !!e.recurring }); return loadCalendar(S.local.gcal.from || undefined, S.local.gcal.to || undefined); }
   try { await api(`${CAL}calendars/${encodeURIComponent(e.cal)}/events/${encodeURIComponent(e.gid)}`, { method: 'DELETE' }); } catch (x) { if (x.code !== 410 && x.code !== 404) throw x; }
   await loadCalendar(S.local.gcal.from || undefined, S.local.gcal.to || undefined);
 }
@@ -192,7 +229,8 @@ export async function loadFiles(q = '') {
   emit();
 }
 async function loadContacts() {
-  cache.contacts = (await pages(PEOPLE + 'people/me/connections', { pageSize: 1000, personFields: 'names,emailAddresses,phoneNumbers,birthdays' }, 'connections')).map(p => ({ name: p.names?.[0]?.displayName || p.emailAddresses?.[0]?.value || '', mail: p.emailAddresses?.[0]?.value || '', tel: p.phoneNumbers?.[0]?.value || '', bday: p.birthdays?.map(b => b.date).find(d => d?.month && d?.day) })).filter(c => c.name).sort((a, b) => a.name.localeCompare(b.name, 'sl'));
+  if (deviceContacts()) cache.contacts = (await dcall('contacts')).map(c => { const m = /^(\d{4}|-)-(\d\d)-(\d\d)/.exec(c.bday || ''); return { name: c.name, mail: c.mail || '', tel: c.tel || '', bday: m && { year: +m[1] || 0, month: +m[2], day: +m[3] } }; }).sort((a, b) => a.name.localeCompare(b.name, 'sl'));
+  else cache.contacts = (await pages(PEOPLE + 'people/me/connections', { pageSize: 1000, personFields: 'names,emailAddresses,phoneNumbers,birthdays' }, 'connections')).map(p => ({ name: p.names?.[0]?.displayName || p.emailAddresses?.[0]?.value || '', mail: p.emailAddresses?.[0]?.value || '', tel: p.phoneNumbers?.[0]?.value || '', bday: p.birthdays?.map(b => b.date).find(d => d?.month && d?.day) })).filter(c => c.name).sort((a, b) => a.name.localeCompare(b.name, 'sl'));
   S.local.bdays = cache.contacts.filter(c => c.bday).map(c => ({ name: c.name, md: `${p2(c.bday.month)}-${p2(c.bday.day)}`, y: c.bday.year || 0 })); S.saveLocal();
 }
 
@@ -210,6 +248,7 @@ async function syncDrive() {
 }
 
 export async function sync(full) {
+  if (full) refreshDevice();
   await renew();
   if (!connected()) return;
   if (status.busy) { again = true; return; }
@@ -219,7 +258,7 @@ export async function sync(full) {
   await step('tasks', can('tasks') && !status.errors.sync, syncTasks);
   if (can('tasks')) await step('sync', has(SYNC) && !status.errors.sync, syncDrive);
   if (full) await Promise.all([
-    step('calendar', can('calendar'), () => loadCalendar(S.local.gcal.from || undefined, S.local.gcal.to || undefined)),
+    step('calendar', !device() && can('calendar'), () => loadCalendar(S.local.gcal.from || undefined, S.local.gcal.to || undefined)),
     step('mail', can('mail'), loadMail), step('files', can('files') && !cache.files, loadFiles), step('contacts', can('contacts') && !cache.contacts, loadContacts),
   ]);
   if (connected()) for (const k in SERVICES) if (S.local.services[k] && !can(k)) status.errors[k] = 'Dovoljenje ni bilo odobreno.';
