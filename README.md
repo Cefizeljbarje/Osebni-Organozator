@@ -1,1 +1,54 @@
-# Osebni-Organozator
+# Osebni organizator
+
+Sodoben osebni organizator v slovenščini. Deluje na telefonu, tablici in računalniku, tudi brez internetne povezave, in se neposredno poveže z Google storitvami. Brez strežnika, brez naročnine, brez gradnje (čisti HTML, CSS in JavaScript).
+
+## Kaj zna
+
+| Razdelek | Funkcije |
+| --- | --- |
+| **Danes** | časovnica dneva, vreme, opravila, hitri zapisek, navade, povezave, neprebrana pošta |
+| **Opravila** | projekti, prioritete, oznake, koraki, ponavljanje, opomniki, seznam in tabla z vlečenjem |
+| **Koledar** | mesec, teden, seznam, ponavljajoči dogodki, slovenski prazniki, izvoz .ics |
+| **Zapiski** | hitri zapiski, kljukice, barve, oznake, pripenjanje, arhiv, narekovanje, pretvorba v opravilo |
+| **Povezave** | skupine, priljubljene, iskanje po spletu, uvoz zaznamkov iz brskalnika |
+| **Navade, Fokus, Finance** | nizi dni, časovnik dela in odmora, stroški s proračunom in izvozom CSV |
+| **Google** | Koledar in Opravila (dvosmerno), Gmail, Drive, Stiki in rojstni dnevi |
+
+Hitri vnos razume slovensko: `Zobozdravnik v torek ob 15h`, `Smeti vsak torek #dom`, `Plačaj položnice 15.1. !1 @Osebno`.
+
+Bližnjice: `N` hitri vnos, `Ctrl K` iskanje, `1`–`9` razdelki.
+
+## Objava (GitHub Pages)
+
+1. Združi to vejo v `main`.
+2. **Settings → Pages → Deploy from a branch → `main`, `/ (root)` → Save**.
+3. Po minuti ali dveh je organizator na `https://cefizeljbarje.github.io/Osebni-Organozator/`. Na telefonu v meniju brskalnika izberi »Dodaj na začetni zaslon«.
+
+Objavljena stran je javna, tvoji podatki pa ne: shranjeni so v brskalniku in, če ga povežeš, v tvojem Google Drivu.
+
+Lokalno: `npm start`, nato odpri `http://localhost:8080`.
+
+## Povezava z Googlom (enkrat, približno 5 minut)
+
+1. V [Google Cloud Console](https://console.cloud.google.com/projectcreate) ustvari projekt.
+2. Vklopi API-je: Google Calendar, Google Tasks, Gmail, Google Drive in People.
+3. V [Google Auth Platform](https://console.cloud.google.com/auth/overview) izberi *External* in pod *Audience* dodaj svoj Gmail naslov med testne uporabnike.
+4. Pod *Clients* ustvari *Web application*. V *Authorized JavaScript origins* vpiši `https://cefizeljbarje.github.io` (za lokalno rabo še `http://localhost:8080`).
+5. *Client ID* prilepi v organizatorju v razdelek **Google** ali za vse naprave v `js/config.js`. Client ID ni skrivnost; *client secret* se ne uporablja in ne sodi v repozitorij.
+
+Google bo ob prvi prijavi opozoril, da aplikacija ni preverjena. To je pri lastni testni aplikaciji pričakovano.
+
+## Dobro je vedeti
+
+- Google prijavo brez strežnika omeji na približno eno uro. Potem klikneš »Poveži Google«; vse ostalo deluje naprej.
+- Opomniki organizatorja delujejo, dokler je aplikacija odprta ali v ozadju. Za opomnike ob zaprti aplikaciji shrani dogodek v Google Koledar.
+- Google Tasks pozna samo datum, zato ura, projekt, prioriteta in koraki ostanejo v organizatorju.
+- Če isti zapis spremeniš na dveh napravah, obvelja zadnja sprememba.
+- Brez Google povezave občasno prenesi varnostno kopijo (Nastavitve → Podatki).
+- Zunanje storitve: Open-Meteo (vreme za izbrani kraj) in Google (ikone povezav, možno izklopiti).
+
+## Razvoj
+
+`npm test` preizkusi logiko, `node tests/e2e.cjs` pa celotno aplikacijo v brskalniku s simuliranim Googlom (potrebuje Playwright).
+
+Pisava Instrument Sans (OFL), ikone Lucide (ISC).
