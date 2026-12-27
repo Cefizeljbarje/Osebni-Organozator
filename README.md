@@ -38,10 +38,25 @@ Lokalno: `npm start`, nato odpri `http://localhost:8080`.
 
 Google bo ob prvi prijavi opozoril, da aplikacija ni preverjena. To je pri lastni testni aplikaciji pričakovano.
 
+## Android (APK)
+
+Mapa `android/` je ovoj, ki aplikacijo zapakira v samostojen APK. Objavljene spletne strani ne potrebuje. Doda opomnike ob zaprti aplikaciji, Google prijavo prek telefona, narekovanje, bližnjice na ikoni in »Deli → Organizator«.
+
+Za Google v istem projektu Google Cloud ustvari še odjemalca vrste *Android*. Ime paketa in SHA-1 prikaže aplikacija v razdelku **Google**.
+
+Gradnja (JDK 17 ali novejši, Android SDK 35, Gradle 8.14):
+
+```sh
+cd android
+ORG_KEYSTORE=/pot/do/organizator.keystore ORG_KEYSTORE_PASS=... gradle assembleRelease
+```
+
+Ob vsaki novi različici povečaj `versionCode`. Podpisni ključ shrani na varno in ga nikoli ne dodaj v repozitorij: brez istega ključa posodobitev obstoječe namestitve ni mogoča.
+
 ## Dobro je vedeti
 
-- Google prijavo brez strežnika omeji na približno eno uro. Potem klikneš »Poveži Google«; vse ostalo deluje naprej.
-- Opomniki organizatorja delujejo, dokler je aplikacija odprta ali v ozadju. Za opomnike ob zaprti aplikaciji shrani dogodek v Google Koledar.
+- V brskalniku Google prijavo omeji na približno eno uro. Potem klikneš »Poveži Google«; vse ostalo deluje naprej.
+- V brskalniku opomniki delujejo, dokler je aplikacija odprta ali v ozadju. Za opomnike ob zaprti aplikaciji shrani dogodek v Google Koledar. V Android aplikaciji delujejo tudi, ko je zaprta.
 - Google Tasks pozna samo datum, zato ura, projekt, prioriteta in koraki ostanejo v organizatorju.
 - Če isti zapis spremeniš na dveh napravah, obvelja zadnja sprememba.
 - Brez Google povezave občasno prenesi varnostno kopijo (Nastavitve → Podatki).
@@ -49,6 +64,6 @@ Google bo ob prvi prijavi opozoril, da aplikacija ni preverjena. To je pri lastn
 
 ## Razvoj
 
-`npm test` preizkusi logiko, `node tests/e2e.cjs` pa celotno aplikacijo v brskalniku s simuliranim Googlom (potrebuje Playwright).
+`npm test` preizkusi logiko, `node tests/e2e.cjs` pa celotno aplikacijo v brskalniku s simuliranim Googlom, `node tests/native.cjs` pa Android način (oba potrebujeta Playwright).
 
 Pisava Instrument Sans (OFL), ikone Lucide (ISC).

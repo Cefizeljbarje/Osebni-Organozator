@@ -1,7 +1,8 @@
 import * as S from './store.js';
 import * as G from './google.js';
-import { esc, today, addDays, addMonths, fmt, relDay, mins, hhmm, diffDays, parseQuick, isUrl, safeUrl, host, parseAmount, toggleLine, nextDue, REPS, DAYS, clean, csv, ics, toDate } from './util.js';
+import { esc, today, addDays, addMonths, fmt, relDay, mins, hhmm, diffDays, iso, parseQuick, isUrl, safeUrl, host, parseAmount, toggleLine, nextDue, REPS, DAYS, clean, csv, ics, toDate } from './util.js';
 import { icon } from './icons.js';
+import { native, call, openUrl, copy } from './native.js';
 import { $, btn, opts, field, inp, toast, dialog, confirmBox, download, pickFile } from './ui.js';
 import { VIEWS, ui, left, mmss, CATS, CATS_IN, openTasks, eventsIn } from './views.js';
 
@@ -32,7 +33,7 @@ const theme = () => { const t = S.set().theme; if (t === 'auto') delete document
 const remember = o => { Object.assign(ui, o); const { tf, tp, tv, cv } = ui; S.local.view = { tf, tp, tv, cv }; S.saveLocal(); draw(); };
 
 let pushT;
-S.onChange(({ quiet }) => { draw(); theme(); if (!quiet && G.connected()) { clearTimeout(pushT); pushT = setTimeout(() => G.sync(), 4000); } });
+S.onChange(({ quiet }) => { draw(); theme(); planSoon(); if (!quiet && G.connected()) { clearTimeout(pushT); pushT = setTimeout(() => G.sync(), 4000); } });
 S.onSaveError(() => toast('Shranjevanje ni uspelo: prostor brskalnika je poln ali onemogočen. Naredi varnostno kopijo.'));
 G.onUpdate(draw);
 addEventListener('hashchange', () => { ui.q = ''; render(); if (route() === 'google') G.preload()?.catch(() => {}); });
@@ -109,7 +110,7 @@ function editNote(id, preset = {}) {
       f.addEventListener('click', async e => {
         const b = e.target.closest('[data-ins],[data-do]'); if (!b) return; const k = b.dataset.do;
         if (b.dataset.ins) { const s = a.value.lastIndexOf('\n', a.selectionStart - 1) + 1; a.setRangeText(b.dataset.ins, s, s, 'end'); a.setSelectionRange(a.value.length, a.value.length); a.focus(); a.dispatchEvent(new Event('input', { bubbles: true })); return; }
-        if (k === 'copy') { await navigator.clipboard.writeText([f.title.value, a.value].filter(Boolean).join('\n')).then(() => toast('Kopirano.'), () => toast('Kopiranje ni dovoljeno.')); return; }
+        if (k === 'copy') { await copy([f.title.value, a.value].filter(Boolean).join('\n')).then(() => toast('Kopirano.'), () => toast('Kopiranje ni dovoljeno.')); return; }
         clearTimeout(t); save(f); const cur = n;
         if (k === 'del') { if (cur.id) remove('notes', cur.id, 'Zapisek izbrisan.'); n.gone = true; d.close(); }
         if (k === 'arch') { if (cur.id) { n = S.put('notes', { id: cur.id, archived: !cur.archived }); toast(n.archived ? 'Arhivirano.' : 'Vrnjeno med zapiske.'); } d.close(); }
@@ -178,12 +179,13 @@ function search() {
       };
       i.oninput = up; up();
       f.addEventListener('keydown', e => { const b = [...box.children], n = b.indexOf(document.activeElement); if (e.key === 'ArrowDown') { e.preventDefault(); b[Math.min(n + 1, b.length - 1)]?.focus(); } if (e.key === 'ArrowUp') { e.preventDefault(); (b[n - 1] || i).focus(); } if (e.key === 'Enter' && document.activeElement === i) { e.preventDefault(); b[0]?.click(); } });
-      box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.go) location.hash = b.dataset.go; if (b.dataset.url) open(b.dataset.url, '_blank', 'noopener'); d.close(); });
+      box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.go) location.hash = b.dataset.go; if (b.dataset.url) openUrl(b.dataset.url); d.close(); });
     },
   });
 }
 let rec;
 function dictate(id, b) {
+  if (native) { call('speech').then(t => { const a = document.getElementById(id); if (!a || !t) return; a.value += (a.value && !/\s$/.test(a.value) ? ' ' : '') + t; a.dispatchEvent(new Event('input', { bubbles: true })); }, () => toast('Narekovanje na tem telefonu ni na voljo.')); return; }
   const R = window.SpeechRecognition || window.webkitSpeechRecognition; if (!R) return toast('Ta brskalnik ne podpira narekovanja. Poskusi v Chromu.');
   if (rec) { rec.stop(); return; }
   rec = new R(); rec.lang = 'sl-SI'; rec.continuous = true; b.classList.add('rec');
@@ -195,23 +197,33 @@ function dictate(id, b) {
 /* ---------- Fokus ---------- */
 let ac;
 function beep() { try { ac ||= new AudioContext(); [0, 0.25, 0.5].forEach(t => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = 740; g.gain.setValueAtTime(0.2, ac.currentTime + t); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + t + 0.2); o.connect(g).connect(ac.destination); o.start(ac.currentTime + t); o.stop(ac.currentTime + t + 0.2); }); } catch { /* brez zvoka */ } }
-function startFocus(kind) { const len = +(kind === 'rest' ? S.set().rest : S.set().work); ac ||= window.AudioContext && new AudioContext(); S.local.focus = { kind, len, end: Date.now() + len * 6e4, paused: null, task: kind === 'rest' ? '' : $('#ft')?.value || '' }; S.saveLocal(); draw(); }
+function startFocus(kind) { const len = +(kind === 'rest' ? S.set().rest : S.set().work); ac ||= window.AudioContext && new AudioContext(); S.local.focus = { kind, len, end: Date.now() + len * 6e4, paused: null, task: kind === 'rest' ? '' : $('#ft')?.value || '' }; S.saveLocal(); planSoon(); draw(); }
 function endFocus(done) {
-  const f = S.local.focus; if (!f) return; const min = Math.round(f.len - left() / 60); S.local.focus = null; S.saveLocal();
+  const f = S.local.focus; if (!f) return; const min = Math.round(f.len - left() / 60); S.local.focus = null; S.saveLocal(); planSoon();
   if (f.kind === 'work' && min > 0) S.put('sessions', { date: today(), min, task: f.task }); else draw();
   if (done) { beep(); notify(f.kind === 'rest' ? 'Odmor je končan' : 'Čas za odmor', f.kind === 'rest' ? 'Nazaj na delo.' : `Opravil si ${min} min zbranega dela.`); toast(f.kind === 'rest' ? 'Odmor je končan.' : 'Čas za odmor.'); }
 }
 
 /* ---------- Opomniki ---------- */
-async function notify(title, body, tag) { if (!('Notification' in window) || Notification.permission !== 'granted') return; const o = { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag }; const r = await navigator.serviceWorker?.getRegistration(); if (r) r.showNotification(title, o); else new Notification(title, o); }
+async function notify(title, body, tag) { if (native || !('Notification' in window) || Notification.permission !== 'granted') return; const o = { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag }; const r = await navigator.serviceWorker?.getRegistration(); if (r) r.showNotification(title, o); else new Notification(title, o); }
 let day = today();
+/** Android: prihodnje opomnike preda telefonu, da delujejo tudi ob zaprti aplikaciji. */
+function plan() {
+  if (!native) return; const now = Date.now(), L = [], f = S.local.focus;
+  const add = (id, title, date, time, rem) => { if (rem === '' || rem == null) return; const at = toDate(date, time || '08:00').getTime() - rem * 6e4; if (at > now) L.push({ id: `${id}@${at}`, at, title, body: `${relDay(date, iso(new Date(at)))}${time ? ' ob ' + time : ''}` }); };
+  for (const t of openTasks()) if (t.due) add(t.id, t.title, t.due, t.time, t.remind);
+  for (const e of eventsIn(today(), addDays(today(), 60))) if (!e.gid && !e.bday) add(e.id, e.title, e.date, e.time, e.remind);
+  if (f && f.paused == null && f.end > now) L.push({ id: 'focus', at: f.end, title: f.kind === 'rest' ? 'Odmor je končan' : 'Čas za odmor', body: f.kind === 'rest' ? 'Nazaj na delo.' : 'Zbrano delo je končano.' });
+  call('remind', { list: JSON.stringify(L.sort((a, b) => a.at - b.at).slice(0, 200)) }).catch(() => {});
+}
+let planT; const planSoon = () => { clearTimeout(planT); planT = setTimeout(plan, 300); };
 function tick() {
   const now = Date.now(), F = S.local.fired;
   const check = (id, title, date, time, rem) => { if (rem === '' || rem == null) return; const at = toDate(date, time || '08:00').getTime() - rem * 6e4, k = `${id}@${at}`; if (now >= at && now - at < 36e5 && !F[k]) { F[k] = now; S.saveLocal(); const b = `${relDay(date)}${time ? ' ob ' + time : ''}`; notify(title, b, k); toast(`${title}: ${b}`); } };
   for (const t of openTasks()) if (t.due) check(t.id, t.title, t.due, t.time, t.remind);
   for (const e of localEvents()) check(e.id, e.title, e.date, e.time, e.remind);
   for (const k in F) if (now - F[k] > 3 * 864e5) delete F[k];
-  if (day !== today()) { if (ui.sel === day) ui.sel = ui.cur = today(); day = today(); weather(); }
+  if (day !== today()) { if (ui.sel === day) ui.sel = ui.cur = today(); day = today(); weather(); planSoon(); }
   if (route() === 'danes' && !document.querySelector('dialog')) draw();
 }
 const localEvents = () => eventsIn(addDays(today(), -1), addDays(today(), 2)).filter(e => !e.gid && !e.bday);
@@ -241,13 +253,13 @@ const A = {
   editLink: d => editLink(d.id), favLink(d) { S.put('links', { id: d.id, fav: !S.get('links', d.id).fav }); },
   async importLinks() { const t = await pickFile('.html,.htm'); if (!t) return; const have = new Set(S.all('links').map(l => l.url)), add = []; new DOMParser().parseFromString(t, 'text/html').querySelectorAll('a[href]').forEach(a => { const url = safeUrl(a.getAttribute('href')); if (!url || have.has(url)) return; have.add(url); add.push({ url, title: a.textContent.trim() || host(url), group: a.closest('dl')?.parentElement?.querySelector(':scope > h3')?.textContent.trim() || 'Uvoženo' }); }); S.putMany('links', add); toast(add.length ? `Uvoženih povezav: ${add.length}` : 'V datoteki ni novih povezav.'); },
   editHabit: d => editHabit(d.id), habit(d) { const h = S.get('habits', d.id), log = { ...h.log }; if (log[d.date]) delete log[d.date]; else log[d.date] = 1; S.put('habits', { id: h.id, log }); },
-  focusStart: () => startFocus('work'), focusRest: () => startFocus('rest'), focusStop: () => endFocus(false), focusPause() { const f = S.local.focus; if (f.paused != null) { f.end = Date.now() + f.paused * 1000; f.paused = null; } else f.paused = left(); S.saveLocal(); draw(); },
+  focusStart: () => startFocus('work'), focusRest: () => startFocus('rest'), focusStop: () => endFocus(false), focusPause() { const f = S.local.focus; if (f.paused != null) { f.end = Date.now() + f.paused * 1000; f.paused = null; } else f.paused = left(); S.saveLocal(); planSoon(); draw(); },
   editExpense: d => editExpense(d.id), monNav(d) { ui.month = addMonths(ui.month + '-01', +d.n).slice(0, 7); draw(); },
   csv() { download(`finance-${ui.month}.csv`, '\ufeff' + csv([['Datum', 'Vrsta', 'Kategorija', 'Opis', 'Znesek'], ...S.all('expenses').filter(e => e.date.startsWith(ui.month)).map(e => [e.date, e.type === 'in' ? 'Prihodek' : 'Odhodek', e.cat, e.note, String(e.amount).replace('.', ',')])]), 'text/csv'); },
   gConnect: () => guard(async () => { await G.connect(); toast('Povezano z Googlom.'); }), gSync: () => G.sync(true), gOff: () => { G.disconnect(); toast('Povezava prekinjena. Tvoji podatki ostanejo na napravi.'); },
   mailTask(d) { editTask('', { title: d.t, note: `https://mail.google.com/mail/u/${encodeURIComponent(G.account())}/#inbox/${d.id}` }); },
-  copyOrigin: () => navigator.clipboard.writeText(location.origin).then(() => toast('Kopirano.')),
-  async notify() { await Notification.requestPermission(); draw(); }, async install() { ui.install.prompt(); await ui.install.userChoice; ui.install = null; draw(); },
+  copyOrigin: () => copy(location.origin).then(() => toast('Kopirano.')), copyText: d => copy(d.t).then(() => toast('Kopirano.')),
+  async notify() { await (native ? call('notif') : Notification.requestPermission()); draw(); }, async install() { ui.install.prompt(); await ui.install.userChoice; ui.install = null; draw(); },
   backup: () => download(`organizator-${today()}.json`, JSON.stringify(S.data, null, 1), 'application/json'),
   async restore() { const t = await pickFile('.json'); if (!t) return; guard(async () => { let j; try { j = JSON.parse(t); } catch { throw new Error('Datoteka ni veljavna varnostna kopija.'); } if (!Array.isArray(j?.tasks)) throw new Error('Datoteka ni varnostna kopija organizatorja.'); S.mergeIn(clean(j)); toast('Varnostna kopija je združena s podatki.'); }); },
   ics: () => download('organizator.ics', ics(S.all('events'), openTasks()), 'text/calendar'),
@@ -257,7 +269,7 @@ document.addEventListener('click', e => { if (e.target.closest('a') && !e.target
 const FORMS = {
   quickTask(q, f) { const r = parseQuick(q); if (!r.title) return; f.reset(); S.put('tasks', { ...taskFrom(r), ...(!r.due && route() === 'danes' && { due: today() }), ...(!r.project && route() === 'opravila' && ui.tp && { project: ui.tp }) }); },
   quickNote(q, f) { if (!q) return; f.reset(); S.put('notes', noteFrom(q)); toast('Zapisek shranjen.'); },
-  web(q, f) { if (!q) return; const e = f.elements.e.value, u = encodeURIComponent(q); S.local.engine = e; S.saveLocal(); open(e === 'g' && isUrl(q) ? safeUrl(q) : { g: 'https://www.google.com/search?q=', y: 'https://www.youtube.com/results?search_query=', m: 'https://www.google.com/maps/search/', w: 'https://sl.wikipedia.org/w/index.php?search=', t: 'https://translate.google.com/?sl=auto&tl=sl&text=', d: 'https://duckduckgo.com/?q=' }[e] + u, '_blank', 'noopener'); },
+  web(q, f) { if (!q) return; const e = f.elements.e.value, u = encodeURIComponent(q); S.local.engine = e; S.saveLocal(); openUrl(e === 'g' && isUrl(q) ? safeUrl(q) : { g: 'https://www.google.com/search?q=', y: 'https://www.youtube.com/results?search_query=', m: 'https://www.google.com/maps/search/', w: 'https://sl.wikipedia.org/w/index.php?search=', t: 'https://translate.google.com/?sl=auto&tl=sl&text=', d: 'https://duckduckgo.com/?q=' }[e] + u); },
   clientId(q) { if (q && !/^[\w-]+\.apps\.googleusercontent\.com$/.test(q)) return toast('To ni Client ID. Konča se z .apps.googleusercontent.com'); S.local.clientId = q; S.saveLocal(); G.preload()?.catch(() => {}); toast(q ? 'Shranjeno. Zdaj klikni »Poveži z Googlom«.' : 'Client ID odstranjen.'); last = ''; draw(); },
   files(q) { ui.files = q; guard(() => G.loadFiles(q)); },
   async settings(_, f) {
@@ -288,11 +300,13 @@ document.addEventListener('dragover', e => { if (drag && e.target.closest('[data
 document.addEventListener('drop', e => { const z = e.target.closest?.('[data-drop]'), t = drag && S.get('tasks', drag); drag = null; if (!z || !t) return; e.preventDefault(); const s = z.dataset.drop; if (s === t.status) return; if (s === 'done') toggleTask(t.id); else S.put('tasks', { id: t.id, status: s, doneAt: '' }); });
 
 /* ---------- Zagon ---------- */
-theme(); render(); weather(); tick();
+theme(); render(); weather(); tick(); planSoon();
+// Gumb Nazaj na Androidu: zapri okno, nato se vrni na Danes, nato zapusti aplikacijo
+if (native) window.orgBack = () => { const d = [...document.querySelectorAll('dialog[open]')].pop(); if (d) { d.close(); return true; } if (route() !== 'danes') { location.hash = 'danes'; return true; } return false; };
 setInterval(tick, 3e4);
 setInterval(() => { const f = S.local.focus; if (!f) return; const l = left(); if (f.paused == null && !l) return endFocus(true); const c = $('#clock'); if (c) { c.textContent = mmss(l); $('#cbar').style.width = `${100 - (l / (f.len * 60)) * 100}%`; } if (f.paused == null) document.title = `${mmss(l)} · Fokus`; }, 1000);
 setInterval(weather, 36e5);
-if (G.connected()) G.sync(true); else G.preload()?.catch(() => {});
+if (G.connected() || (native && G.account())) G.sync(true); else G.preload()?.catch(() => {});
 setInterval(() => { if (!document.hidden) G.sync(true); }, 3e5);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); if (Date.now() - G.status.last > 6e4) G.sync(true); } });
 addEventListener('online', () => { G.sync(true); weather(); });
@@ -301,4 +315,4 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); ui.install = 
 const P = new URLSearchParams(location.search);
 if ([...P.keys()].length) { history.replaceState(null, '', location.pathname + location.hash); if (P.has('add')) quick('', KINDS[P.get('add')] ? P.get('add') : 'note'); else { const t = [P.get('title'), P.get('text'), P.get('url')].filter(Boolean); if (t.length) { const u = t.find(isUrl); if (u && !P.get('text')?.replace(u, '').trim()) editLink('', { url: u, title: P.get('title') || '' }); else quick([...new Set(t)].join('\n'), 'note'); } } }
 navigator.storage?.persist?.();
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!native && 'serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});

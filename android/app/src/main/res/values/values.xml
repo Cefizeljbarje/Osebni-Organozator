@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pet">#0D3B3F</color><color name="icon">#17545A</color><color name="bg">#F3F5F4</color>
+    <string name="s_note">Hitri zapisek</string><string name="s_task">Novo opravilo</string><string name="s_event">Nov dogodek</string>
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar"><item name="android:statusBarColor">@color/pet</item><item name="android:navigationBarColor">@color/pet</item><item name="android:windowBackground">@color/bg</item></style>
+</resources>

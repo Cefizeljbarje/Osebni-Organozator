@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pet">#0A2B2E</color><color name="bg">#0F1516</color>
+    <style name="App" parent="android:Theme.Material.NoActionBar"><item name="android:statusBarColor">@color/pet</item><item name="android:navigationBarColor">@color/pet</item><item name="android:windowBackground">@color/bg</item></style>
+</resources>

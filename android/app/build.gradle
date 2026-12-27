@@ -1,0 +1,21 @@
+plugins { id 'com.android.application' }
+// Spletna aplikacija iz korena repozitorija se ob gradnji zapakira v APK.
+def web = tasks.register('webAssets', Sync) {
+    from(rootDir.parentFile) { include 'index.html', 'css/**', 'js/**', 'fonts/**', 'icons/**' }
+    into layout.buildDirectory.dir('web/www')
+}
+def ks = System.getenv('ORG_KEYSTORE')
+android {
+    namespace 'si.osebni.organizator'
+    compileSdk 35
+    defaultConfig { applicationId 'si.osebni.organizator'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+    signingConfigs { release { if (ks) { storeFile file(ks); storePassword System.getenv('ORG_KEYSTORE_PASS'); keyAlias 'organizator'; keyPassword System.getenv('ORG_KEYSTORE_PASS') } } }
+    buildTypes { release { minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard.pro'; if (ks) signingConfig signingConfigs.release } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets.main.assets.srcDirs = [layout.buildDirectory.dir('web').get().asFile]
+}
+tasks.named('preBuild') { dependsOn web }
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'com.google.android.gms:play-services-auth:21.4.0'
+}

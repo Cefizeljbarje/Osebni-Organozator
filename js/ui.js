@@ -1,5 +1,6 @@
 import { esc } from './util.js';
 import { icon } from './icons.js';
+import { native, call } from './native.js';
 export const $ = (s, r = document) => r.querySelector(s);
 export const btn = (act, ic, label, data = '', cls = 'ib') => `<button type="button" class="${cls}" data-act="${act}" ${data} ${cls.includes('ib') ? `aria-label="${esc(label)}" title="${esc(label)}"` : ''}>${icon(ic)}${cls.includes('ib') ? '' : `<span>${esc(label)}</span>`}</button>`;
 export const opts = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${esc(k)}" ${String(k) === String(v ?? '') ? 'selected' : ''}>${esc(n)}</option>`).join('');
@@ -29,6 +30,7 @@ export function dialog({ title, body, submit, save = 'Shrani', foot = '', cls = 
 }
 export const confirmBox = (title, text, yes) => new Promise(ok => { let r = false; dialog({ title, body: `<p>${esc(text)}</p>`, save: yes, submit: () => { r = true; }, onClose: () => ok(r) }); });
 export function download(name, text, type) {
+  if (native) { call('save', { name, text, mime: type }).then(() => toast('Datoteka shranjena.'), e => { if (e.message !== 'cancelled') toast('Datoteke ni bilo mogoče shraniti.'); }); return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-export const pickFile = accept => new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => ok(i.files[0]?.text()); i.click(); });
+export const pickFile = accept => new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; if (!native) i.accept = accept; i.onchange = () => ok(i.files[0]?.text()); i.click(); });

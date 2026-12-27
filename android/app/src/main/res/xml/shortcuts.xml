@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="note" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/s_note"><intent android:action="android.intent.action.VIEW" android:targetPackage="si.osebni.organizator" android:targetClass="si.osebni.organizator.MainActivity"><extra android:name="add" android:value="note" /></intent></shortcut>
+    <shortcut android:shortcutId="task" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/s_task"><intent android:action="android.intent.action.VIEW" android:targetPackage="si.osebni.organizator" android:targetClass="si.osebni.organizator.MainActivity"><extra android:name="add" android:value="task" /></intent></shortcut>
+    <shortcut android:shortcutId="event" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/s_event"><intent android:action="android.intent.action.VIEW" android:targetPackage="si.osebni.organizator" android:targetClass="si.osebni.organizator.MainActivity"><extra android:name="add" android:value="event" /></intent></shortcut>
+</shortcuts>

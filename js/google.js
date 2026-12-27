@@ -1,6 +1,7 @@
 // Neposredna povezava brskalnik <-> Google. Brez vmesnega strežnika; žeton živi samo v tem zavihku.
 import * as S from './store.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
+import { native, call } from './native.js';
 import { iso, today, addDays, p2, uid, merge } from './util.js';
 
 const A = 'https://www.googleapis.com/', AU = A + 'auth/';
@@ -13,7 +14,7 @@ export const SERVICES = {
   contacts: { name: 'Stiki', desc: 'Iskanje stikov in rojstni dnevi', scopes: ['contacts.readonly'] },
 };
 const SYNC = 'drive.appdata';
-export const clientId = () => S.local.clientId || GOOGLE_CLIENT_ID;
+export const clientId = () => native ? 'android' : S.local.clientId || GOOGLE_CLIENT_ID;
 export const status = { busy: false, last: 0, errors: {} };
 export const cache = { mail: null, unread: 0, files: null, contacts: null };
 let tok = null, emit = () => {}, client, clientFor, again = false;
@@ -27,7 +28,7 @@ export const can = k => S.local.services[k] && SERVICES[k].scopes.every(has);
 /* ---------- Prijava ---------- */
 let gsi;
 export function preload() {
-  if (!clientId() || gsi) return gsi;
+  if (native || !clientId() || gsi) return gsi;
   gsi = new Promise((ok, no) => {
     const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
     s.onload = ok; s.onerror = () => { gsi = null; s.remove(); no(new Error('Googlove prijave ni mogoče naložiti. Preveri internetno povezavo.')); };
@@ -35,7 +36,27 @@ export function preload() {
   });
   gsi.catch(() => {}); return gsi;
 }
+const NERR = { cancelled: 'Prijava je bila prekinjena.', 'code:16': 'Prijava je bila prekinjena.', 'code:7': 'Ni povezave z Googlom.', 'code:10': 'Google te aplikacije še ne pozna. Opravi enkratno nastavitev v razdelku Google.' };
+/** Android: žeton izda telefon. ask=false ga tiho obnovi, brez okna. */
+async function nativeToken(ask) {
+  const scopes = [AU + 'userinfo.email', AU + SYNC, ...Object.entries(SERVICES).filter(([k]) => S.local.services[k]).flatMap(([, v]) => v.scopes.map(s => AU + s))];
+  const r = await call('authorize', { scopes, ask });
+  tok = { t: r.token, exp: Date.now() + 50 * 6e4, scope: r.scope };
+}
+let renewing;
+export const renew = () => (!native || !account() || connected() ? Promise.resolve() : (renewing ||= nativeToken(false).catch(() => {}).finally(() => { renewing = null; })));
+async function whoami() {
+  try {
+    const mail = (await api(A + 'oauth2/v3/userinfo')).email;
+    if (account() && account() !== mail) clearCache();
+    S.local.account = mail; S.saveLocal();
+  } catch { /* e-naslov je le za prikaz */ }
+}
 export async function connect() {
+  if (native) {
+    try { await nativeToken(true); } catch (e) { throw new Error(NERR[e.message] || `Prijava ni uspela (${e.message}). Preveri enkratno nastavitev v razdelku Google.`); }
+    await whoami(); await sync(true); return;
+  }
   await preload();
   const scope = ['email', AU + SYNC, ...Object.entries(SERVICES).filter(([k]) => S.local.services[k]).flatMap(([, v]) => v.scopes.map(s => AU + s))].join(' ');
   await new Promise((ok, no) => {
@@ -49,26 +70,25 @@ export async function connect() {
     client.error_callback = e => no(new Error(e.type === 'popup_failed_to_open' ? 'Brskalnik je blokiral prijavno okno. Dovoli pojavna okna za to stran.' : 'Prijava je bila prekinjena.'));
     client.requestAccessToken({ prompt: '', ...(account() && { login_hint: account() }) });
   });
-  try {
-    const mail = (await api(A + 'oauth2/v3/userinfo')).email;
-    if (account() && account() !== mail) clearCache();
-    S.local.account = mail; S.saveLocal();
-  } catch { /* e-naslov je le za prikaz */ }
+  await whoami();
   await sync(true);
 }
 function clearCache() { S.local.gcal = { from: '', to: '', cals: [], events: [] }; Object.assign(cache, { mail: null, unread: 0, files: null, contacts: null }); }
 export function disconnect() {
+  if (tok && native) { const t = tok.t; fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: t }) }).catch(() => {}).then(() => call('clearToken', { token: t })).catch(() => {}); }
   if (tok && window.google) google.accounts.oauth2.revoke(tok.t, () => {});
   tok = null; sessionStorage.removeItem('org.tok'); S.local.account = ''; clearCache(); S.saveLocal(); status.errors = {}; emit();
 }
 
 /* ---------- Klic API ---------- */
-async function api(url, { method = 'GET', body, type } = {}) {
+async function api(url, { method = 'GET', body, type, retry } = {}) {
+  await renew();
   if (!connected()) throw new Error('Povezava z Googlom je potekla. Klikni »Poveži«.');
-  let r;
+  let r; const used = tok.t;
   try {
     r = await fetch(url, { method, headers: { Authorization: 'Bearer ' + tok.t, ...(body && { 'Content-Type': type || 'application/json' }) }, body: body && (type ? body : JSON.stringify(body)) });
   } catch { throw new Error('Ni povezave z Googlom.'); }
+  if (r.status === 401 && native && !retry) { if (tok?.t === used) { tok = null; await call('clearToken', { token: used }).catch(() => {}); } return api(url, { method, body, type, retry: true }); }
   if (r.status === 401) { tok = null; sessionStorage.removeItem('org.tok'); emit(); throw new Error('Povezava z Googlom je potekla. Klikni »Poveži«.'); }
   if (!r.ok) {
     const j = await r.json().catch(() => ({})), e = new Error(/has not been used|is disabled/.test(j.error?.message) ? 'Ta API v Google Cloud projektu še ni vklopljen.' : j.error?.message || 'Google napaka ' + r.status);
@@ -190,6 +210,7 @@ async function syncDrive() {
 }
 
 export async function sync(full) {
+  await renew();
   if (!connected()) return;
   if (status.busy) { again = true; return; }
   status.busy = true; status.errors = {}; emit();
